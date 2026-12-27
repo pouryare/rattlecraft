@@ -1,0 +1,52 @@
+name: Publish Linux release
+
+on:
+  push:
+    branches: [release-linux]
+    paths:
+      - '.github/workflows/linux-release.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: linux-release
+  cancel-in-progress: false
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: rattlecraft
+      - uses: actions/checkout@v4
+        with:
+          repository: anomalyco/rune
+          ref: 22b484a2f18bfcabee83166f44f3e084381db019
+          path: rune-upstream
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libxcb1-dev libxkbcommon-dev libvulkan-dev libwayland-dev libdbus-1-dev
+          rustup toolchain install 1.99.1 --profile minimal
+      - name: Build and package RattleCraft
+        working-directory: rattlecraft
+        run: |
+          cargo +1.99.1 run --release --manifest-path ../rune-upstream/Cargo.toml -p rune-cli --bin rune -- \
+            bundle --manifest-path rune-app/Cargo.toml --out-dir dist --format tar-gz,deb --category Graphics
+      - name: Verify Linux packages
+        working-directory: rattlecraft
+        run: |
+          tar -tzf dist/*.tar.gz
+          dpkg-deb --info dist/*.deb
+          dpkg-deb --contents dist/*.deb
+          sha256sum dist/*.tar.gz dist/*.deb > dist/SHA256SUMS
+      - name: Publish GitHub release
+        working-directory: rattlecraft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v0.1.0-linux-${GITHUB_SHA::7}"
+          gh release create "$tag" --target "$GITHUB_SHA" --title "RattleCraft 0.1.0 for Linux (x86-64)" --notes "Linux desktop packages built with Rust 1.99.1 on Ubuntu 24.04." dist/*.tar.gz dist/*.deb dist/SHA256SUMS
